@@ -9,6 +9,7 @@ import { supabase } from "../lib/supabaseClient";
 import { ATTENDANCE_SLOTS } from "../config";
 import {
   dateKey,
+  formatPunchTime,
   getSlotStatus,
   getCurrentPosition,
   nextSalaryDate,
@@ -26,12 +27,8 @@ function rowsToAttendanceMap(rows) {
   const map = {};
   for (const r of rows) {
     map[r.work_date] = {
-      morning: r.morning_time
-        ? new Date(r.morning_time).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
-        : undefined,
-      evening: r.evening_time
-        ? new Date(r.evening_time).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
-        : undefined,
+      morning: r.morning_time ? formatPunchTime(r.morning_time) : undefined,
+      evening: r.evening_time ? formatPunchTime(r.evening_time) : undefined,
     };
   }
   return map;
@@ -141,7 +138,7 @@ export default function EmployeeDashboard() {
       if (error) {
         setGeoMessage({ slot, ok: false, text: error.message });
       } else if (data?.ok) {
-        setGeoMessage({ slot, ok: true, text: `Marked ✓ ${Math.round(data.distance || 0)}m from office.` });
+        setGeoMessage({ slot, ok: true, text: `${data.message} (${Math.round(data.distance || 0)} m from office)` });
         await loadAttendance();
       } else {
         setGeoMessage({ slot, ok: false, text: data?.message || "Could not mark attendance." });
@@ -256,6 +253,10 @@ export default function EmployeeDashboard() {
               {now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })} · {now.toLocaleTimeString("en-IN")}
             </p>
           </div>
+          <p className="text-xs text-gray-500 mb-4">
+            Attendance window: <span className="font-semibold text-ink">8:00 AM – 10:00 PM</span> (IST).
+            The exact time you mark is recorded.
+          </p>
           <div className="flex flex-col sm:flex-row gap-4">
             <PunchSlot
               slot="morning"

@@ -1,4 +1,10 @@
-import { ATTENDANCE_SLOTS, PUNCH_WINDOW_MINUTES } from "../config";
+import { ATTENDANCE_SLOTS } from "../config";
+
+// Attendance can be marked any time between these hours, IST.
+// Keep in sync with open_hour / close_hour in the mark_attendance()
+// Postgres function (the real enforcement lives there).
+export const ATTENDANCE_OPEN_HOUR = 8;   // 8:00 AM
+export const ATTENDANCE_CLOSE_HOUR = 22; // 10:00 PM
 
 // ---- date helpers ----
 export function pad2(n) {
@@ -11,13 +17,26 @@ export function daysInMonth(year, monthIndex0) {
   return new Date(year, monthIndex0 + 1, 0).getDate();
 }
 
+// Current hour in India, regardless of the device's own timezone.
+function istHour(now) {
+  return Number(
+    new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(now)
+  ) % 24;
+}
+
+// Format a timestamp as "09:42 AM" in IST.
+export function formatPunchTime(iso) {
+  return new Date(iso).toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kolkata",
+  }).toUpperCase();
+}
+
 // ---- punch-window logic (CLIENT-SIDE HINT ONLY) ----
-// This only decides whether to show the button as clickable so the UI
-// feels responsive. It is NOT the security boundary — the real check
-// (using the database's clock, not the device's) lives in the
-// mark_attendance() Postgres function in supabase/schema.sql, which is
-// the only thing that actually writes an attendance row. Keep the
-// hour/minute values here in sync with that function if you change them.
+// Decides whether the button looks clickable. The real check (database
+// clock, not the device's) lives in mark_attendance() in Postgres.
 export function getSlotStatus(slot, attendanceForDay, now = new Date()) {
   const cfg = ATTENDANCE_SLOTS[slot];
   if (!cfg) return { open: false, status: "unknown", message: "" };
@@ -26,23 +45,12 @@ export function getSlotStatus(slot, attendanceForDay, now = new Date()) {
     return { open: false, status: "done", message: `Marked at ${attendanceForDay[slot]}` };
   }
 
-  const slotTime = new Date(now);
-  slotTime.setHours(cfg.hour, cfg.minute, 0, 0);
-  const diffMinutes = (now - slotTime) / 60000;
-
-  if (diffMinutes < -PUNCH_WINDOW_MINUTES) {
-    return {
-      open: false,
-      status: "too-early",
-      message: `Opens at ${formatSlotTime(cfg)} (window opens ${PUNCH_WINDOW_MINUTES} min before)`,
-    };
+  const h = istHour(now);
+  if (h < ATTENDANCE_OPEN_HOUR) {
+    return { open: false, status: "too-early", message: "Opens at 8:00 AM" };
   }
-  if (diffMinutes > PUNCH_WINDOW_MINUTES) {
-    return {
-      open: false,
-      status: "missed",
-      message: `Window closed at ${formatSlotTime(cfg)} +${PUNCH_WINDOW_MINUTES}m`,
-    };
+  if (h >= ATTENDANCE_CLOSE_HOUR) {
+    return { open: false, status: "missed", message: "Closed for today (window ended 10:00 PM)" };
   }
   return { open: true, status: "open", message: "You can mark attendance now" };
 }
@@ -53,7 +61,7 @@ export function formatSlotTime(cfg) {
   return `${h}:${pad2(cfg.minute)} ${ampm}`;
 }
 
-// ---- geolocation reading (the actual geofence math now happens
+// ---- geolocation reading (the actual geofence math happens
 // server-side inside mark_attendance(); the client only reads and
 // forwards raw coordinates) ----
 export function getCurrentPosition(options = { enableHighAccuracy: true, timeout: 10000 }) {
